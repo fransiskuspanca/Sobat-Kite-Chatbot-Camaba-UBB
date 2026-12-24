@@ -14,6 +14,7 @@ from django.utils.timesince import timesince
 from unfold.admin import ModelAdmin
 from unfold.decorators import display
 
+from faq.unduh import TOMBOL_UNDUH, UnduhDataMixin
 from percakapan.models import ChatLog, Feedback, Sesi
 
 # Tipe yang menandakan sistem TIDAK berhasil menjawab.
@@ -23,6 +24,16 @@ TIPE_GAGAL = ("fallback", "klarifikasi")
 FILTER_GAGAL = Q(tipe__in=TIPE_GAGAL) | Q(feedback__rating="down")
 
 SARAN_MAKS = 3
+
+LABEL_RATING = {"up": "Membantu", "down": "Tidak membantu"}
+
+
+def _umpan_balik(log):
+    """Feedback dari log, atau None. Relasi balik OneToOne melempar bila kosong."""
+    try:
+        return log.feedback
+    except Feedback.DoesNotExist:
+        return None
 
 
 def _saran_faq(query: str) -> list[dict]:
@@ -44,7 +55,7 @@ def _saran_faq(query: str) -> list[dict]:
 
 
 @admin.register(ChatLog)
-class ChatLogAdmin(ModelAdmin):
+class ChatLogAdmin(UnduhDataMixin, ModelAdmin):
     """Read-only — log adalah catatan kejadian, bukan data yang disunting."""
 
     list_display = ("query_singkat", "tipe_berlabel", "skor_terformat",
@@ -54,6 +65,35 @@ class ChatLogAdmin(ModelAdmin):
     date_hierarchy = "dibuat"
     list_per_page = 50
     readonly_fields = tuple(f.name for f in ChatLog._meta.fields)
+
+    actions_list = [TOMBOL_UNDUH]
+    nama_berkas_unduh = "log-percakapan"
+    kolom_unduh = [
+        ("Waktu", "dibuat"),
+        ("Pertanyaan camaba", "query"),
+        ("Hasil", "tipe"),
+        ("Skor", lambda o: round(o.skor, 4)),
+        ("ID FAQ", "faq_id"),
+        ("FAQ tercocok", "faq__pertanyaan"),
+        ("Jawaban dikirim", "jawaban"),
+        ("Nama camaba", "sesi__nama_lengkap"),
+        ("Jenis kelamin", lambda o: o.sesi.get_jenis_kelamin_display()
+                                    if o.sesi_id else ""),
+        ("Email camaba", "sesi__email"),
+        ("Umpan balik", lambda o: LABEL_RATING.get(
+            getattr(_umpan_balik(o), "rating", ""), "")),
+        ("Komentar", lambda o: getattr(_umpan_balik(o), "komentar", "")),
+        ("Versi index", "index_version"),
+        ("Latensi (ms)", "latency_ms"),
+        ("Dari cache", "cached"),
+        ("Session ID", "session_id"),
+        ("Log ID", "log_id"),
+    ]
+    lebar_kolom_unduh = [20, 50, 12, 9, 8, 45, 70, 26, 14, 28, 16, 40,
+                         11, 12, 10, 34, 40]
+
+    def queryset_unduh(self, request, queryset):
+        return queryset.select_related("sesi", "faq", "feedback")
 
     def has_add_permission(self, request):
         return False
@@ -243,11 +283,30 @@ class ChatLogAdmin(ModelAdmin):
 
 
 @admin.register(Feedback)
-class FeedbackAdmin(ModelAdmin):
+class FeedbackAdmin(UnduhDataMixin, ModelAdmin):
     list_display = ("rating", "query_terkait", "komentar_singkat", "dibuat")
     list_filter = ("rating", "dibuat")
     search_fields = ("komentar", "log__query")
     list_per_page = 50
+
+    actions_list = [TOMBOL_UNDUH]
+    nama_berkas_unduh = "umpan-balik"
+    kolom_unduh = [
+        ("Waktu", "dibuat"),
+        ("Umpan balik", lambda f: LABEL_RATING.get(f.rating, f.rating)),
+        ("Komentar", "komentar"),
+        ("Pertanyaan camaba", "log__query"),
+        ("Hasil", "log__tipe"),
+        ("Jawaban dikirim", "log__jawaban"),
+        ("FAQ tercocok", "log__faq__pertanyaan"),
+        ("Nama camaba", "log__sesi__nama_lengkap"),
+        ("Email camaba", "log__sesi__email"),
+        ("Log ID", "log_id"),
+    ]
+    lebar_kolom_unduh = [20, 16, 45, 50, 12, 70, 45, 26, 28, 40]
+
+    def queryset_unduh(self, request, queryset):
+        return queryset.select_related("log", "log__faq", "log__sesi")
 
     def has_add_permission(self, request):
         return False
@@ -262,7 +321,7 @@ class FeedbackAdmin(ModelAdmin):
 
 
 @admin.register(Sesi)
-class SesiAdmin(ModelAdmin):
+class SesiAdmin(UnduhDataMixin, ModelAdmin):
     """Daftar calon camaba — read-only.
 
     Isinya persis apa yang camaba ketik sendiri di form profil sebelum
@@ -278,6 +337,24 @@ class SesiAdmin(ModelAdmin):
     list_per_page = 50
     ordering = ["-dibuat"]
     readonly_fields = tuple(f.name for f in Sesi._meta.fields)
+
+    actions_list = [TOMBOL_UNDUH]
+    nama_berkas_unduh = "calon-camaba"
+    kolom_unduh = [
+        ("Nama lengkap", "nama_lengkap"),
+        ("Jenis kelamin", lambda s: s.get_jenis_kelamin_display()),
+        ("Email", "email"),
+        ("Jumlah pertanyaan", "n_tanya"),
+        ("Mulai bertanya", "dibuat"),
+        ("Terakhir aktif", "terakhir_aktif"),
+        ("Session ID", "session_id"),
+    ]
+    lebar_kolom_unduh = [30, 14, 32, 18, 20, 20, 36]
+
+    def get_kolom_unduh(self, request):
+        # Nomor urut mengikuti urutan baris di berkas, sama seperti di layar.
+        nomor = iter(range(1, 10**9))
+        return [("No", lambda _: next(nomor))] + super().get_kolom_unduh(request)
 
     def has_add_permission(self, request):
         return False

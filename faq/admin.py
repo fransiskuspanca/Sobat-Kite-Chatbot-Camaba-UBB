@@ -23,6 +23,7 @@ from unfold.decorators import display
 from django import forms
 
 from faq import actions, services
+from faq.unduh import TOMBOL_UNDUH, UnduhDataMixin
 from faq.models import Faq, FaqVariasi, IndexVersion, PengaturanSapaan
 from retrieval.tiers import rakit_fallback
 
@@ -39,8 +40,12 @@ class VariasiInline(TabularInline):
     verbose_name_plural = "Variasi cara bertanya"
 
 
+def _sumber_faq(f):
+    return f.sumber_url or f.sumber_label or ""
+
+
 @admin.register(Faq)
-class FaqAdmin(ModelAdmin):
+class FaqAdmin(UnduhDataMixin, ModelAdmin):
     list_display = ("pertanyaan_singkat", "kategori", "status_verifikasi",
                     "jumlah_variasi", "status_kesegaran", "aksi")
     list_filter = ("butuh_verifikasi", "aktif", "kategori")
@@ -51,6 +56,31 @@ class FaqAdmin(ModelAdmin):
     list_per_page = 50
     save_on_top = True
     readonly_fields = ("pratinjau_camaba", "dibuat", "diubah")
+
+    # Tombol Unduh data: semua FAQ sesuai filter/pencarian yang aktif.
+    actions_list = [TOMBOL_UNDUH]
+    nama_berkas_unduh = "faq-pmb-ubb"
+    kolom_unduh = [
+        ("ID", "pk"),
+        ("Kategori", "kategori"),
+        ("Sub-kategori", "sub_kategori"),
+        ("Pertanyaan", "pertanyaan"),
+        ("Jawaban", "jawaban"),
+        ("Sumber", _sumber_faq),
+        ("Menunggu unit", lambda f: "Ya" if f.butuh_verifikasi else ""),
+        ("Terakhir diverifikasi", "terakhir_diverifikasi"),
+        ("Berlaku sampai", "berlaku_sampai"),
+        ("Jumlah variasi", lambda f: len(f.variasi.all())),
+        ("Variasi cara bertanya",
+         lambda f: " | ".join(v.teks for v in f.variasi.all())),
+        ("Aktif", "aktif"),
+        ("Dibuat", "dibuat"),
+        ("Diubah", "diubah"),
+    ]
+    lebar_kolom_unduh = [7, 28, 20, 50, 70, 28, 14, 20, 16, 14, 45, 8, 20, 20]
+
+    def queryset_unduh(self, request, queryset):
+        return queryset.prefetch_related("variasi")
 
     fieldsets = (
         ("Isi", {
@@ -293,12 +323,28 @@ class FaqAdmin(ModelAdmin):
 
 
 @admin.register(FaqVariasi)
-class FaqVariasiAdmin(ModelAdmin):
+class FaqVariasiAdmin(UnduhDataMixin, ModelAdmin):
     list_display = ("teks_singkat", "faq_terkait", "asal", "dibuat")
     list_filter = ("asal", "dibuat")
     search_fields = ("teks", "faq__pertanyaan")
     list_per_page = 50
     autocomplete_fields = ("faq",)
+
+    actions_list = [TOMBOL_UNDUH]
+    nama_berkas_unduh = "variasi-cara-bertanya"
+    kolom_unduh = [
+        ("ID", "pk"),
+        ("Variasi cara bertanya", "teks"),
+        ("Asal", lambda v: v.get_asal_display()),
+        ("ID FAQ", "faq_id"),
+        ("Menjawab pertanyaan", "faq__pertanyaan"),
+        ("Kategori", "faq__kategori"),
+        ("Dibuat", "dibuat"),
+    ]
+    lebar_kolom_unduh = [7, 60, 18, 8, 60, 28, 20]
+
+    def queryset_unduh(self, request, queryset):
+        return queryset.select_related("faq")
 
     def get_urls(self):
         return [
